@@ -83,11 +83,17 @@ Other overridable variables: `BOARD_USER` (default `arduino`), `BOARD_DIR`,
 `upload.sh` auto-detects the serial port; pass one explicitly if that fails
 (`./scripts/upload.sh /dev/ttyACM0`, or `COM7` on Windows).
 
-To watch `Monitor.println()` output from the sketch:
+The sketch logs through `Monitor.println()` (see the troubleshooting note on
+`Serial` below). That output surfaces in App Lab's monitor panel; over a USB
+connection you can also try attaching a serial monitor:
 
 ```bash
 arduino-cli monitor -p /dev/ttyACM0
 ```
+
+If nothing appears there, fall back to the App Lab monitor panel for MCU logs —
+the Linux side's own logging (`run_python.sh`) is unaffected either way, and the
+UI's status badge already tells you whether the MCU is answering Bridge calls.
 
 ### 4. Run the Linux side
 
