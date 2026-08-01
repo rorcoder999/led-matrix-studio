@@ -1,0 +1,6 @@
+# These files run on Linux (the board / the MPU). If git checks them out with
+# CRLF on a Windows machine and they are then synced to the board, bash fails
+# with "bad interpreter: /bin/bash^M". Force LF regardless of core.autocrlf.
+*.sh    text eol=lf
+*.py    text eol=lf
+*.yaml  text eol=lf

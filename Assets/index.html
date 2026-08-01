@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LED Matrix Studio</title>
+<!--
+  Single self-contained page: no CDN, no frameworks. The board may well be on
+  a network with no internet access, so everything has to be inline.
+-->
+<style>
+  :root {
+    --bg:      #0d1117;
+    --panel:   #161b22;
+    --border:  #2a313c;
+    --text:    #e6edf3;
+    --muted:   #8b949e;
+    --accent:  #ff5c39;
+    --on:      #ff5c39;
+    --off:     #21262d;
+    --ok:      #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+
+  #status {
+    margin-left: auto; font-size: 12px; font-weight: 600;
+    padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted);
+  }
+  #status.live    { color: var(--ok);     border-color: var(--ok); }
+  #status.scroll  { color: var(--accent); border-color: var(--accent); }
+  #status.offline { color: #f85149;       border-color: #f85149; }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 16px;
+  }
+  .panel h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--muted); margin: 0 0 12px;
+  }
+
+  /* --- the 13x8 editor grid ------------------------------------------- */
+  #grid {
+    display: grid;
+    grid-template-columns: repeat(13, 1fr);
+    gap: 4px;
+    background: #000;
+    padding: 10px;
+    border-radius: 8px;
+    touch-action: none;      /* let us handle drag painting ourselves */
+    user-select: none;
+    max-width: 620px;
+    margin: 0 auto;
+  }
+  .cell {
+    aspect-ratio: 1 / 1;
+    border-radius: 50%;
+    background: var(--off);
+    cursor: pointer;
+    transition: background 60ms linear;
+  }
+  .cell.on {
+    background: var(--on);
+    box-shadow: 0 0 8px rgba(255, 92, 57, 0.65);
+  }
+
+  /* --- controls -------------------------------------------------------- */
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row + .row { margin-top: 10px; }
+
+  button {
+    font: inherit; font-size: 14px;
+    background: #21262d; color: var(--text);
+    border: 1px solid var(--border); border-radius: 7px;
+    padding: 7px 14px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #2d333b; border-color: #3d444d; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #ff7256; border-color: #ff7256; }
+  button.tiny { padding: 3px 8px; font-size: 12px; }
+
+  input[type="text"] {
+    font: inherit; background: #0d1117; color: var(--text);
+    border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px;
+  }
+  input[type="text"]:focus { outline: none; border-color: var(--accent); }
+  input[type="range"] { accent-color: var(--accent); flex: 1; min-width: 140px; }
+  label { color: var(--muted); font-size: 13px; }
+
+  .saved-item {
+    display: flex; align-items: center; gap: 6px;
+    background: #21262d; border: 1px solid var(--border);
+    border-radius: 7px; padding: 4px 6px 4px 12px;
+  }
+  .saved-item .name { font-size: 13px; }
+  .empty { color: var(--muted); font-size: 13px; font-style: italic; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>LED Matrix Studio</h1>
+    <span class="sub">Arduino UNO Q &middot; 8&times;13</span>
+    <span id="status">connecting</span>
+  </header>
+
+  <div class="panel">
+    <h2>Pixel editor</h2>
+    <div id="grid"></div>
+    <div class="row" style="margin-top:14px; justify-content:center;">
+      <button id="btn-clear">Clear</button>
+      <button id="btn-invert">Invert</button>
+    </div>
+    <p class="hint" style="text-align:center;">
+      Click or drag to paint. Changes go straight to the physical matrix.
+    </p>
+  </div>
+
+  <div class="panel">
+    <h2>Presets</h2>
+    <div class="row" id="presets"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Scrolling text</h2>
+    <div class="row">
+      <input type="text" id="scroll-text" placeholder="Type a message&hellip;"
+             maxlength="64" style="flex:1; min-width:200px;">
+      <button id="btn-scroll" class="primary">Scroll</button>
+      <button id="btn-stop">Stop</button>
+    </div>
+    <div class="row">
+      <label for="speed">Speed</label>
+      <input type="range" id="speed" min="20" max="400" step="10" value="80">
+      <span id="speed-value" style="min-width:70px; font-variant-numeric:tabular-nums;">80 ms/col</span>
+    </div>
+    <p class="hint">
+      A-Z, 0-9 and punctuation, up to 64 characters. Loops until you press Stop.
+    </p>
+  </div>
+
+  <div class="panel">
+    <h2>Saved drawings</h2>
+    <div class="row">
+      <input type="text" id="save-name" placeholder="Name this drawing&hellip;" maxlength="40">
+      <button id="btn-save">Save current</button>
+    </div>
+    <div class="row" id="saved-list" style="margin-top:12px;"></div>
+  </div>
+
+</div>
+
+<script>
+"use strict";
+
+const COLS = 13, ROWS = 8, LEN = COLS * ROWS;
+
+// Presets, drawn as 8 rows of 13 characters ('#' = lit).
+const PRESETS = {
+  heart: [
+    ".............",
+    "..##.....##..",
+    ".####...####.",
+    ".###########.",
+    ".###########.",
+    "..#########..",
+    "...#######...",
+    ".....###....."
+  ],
+  smiley: [
+    ".............",
+    "...##...##...",
+    "...##...##...",
+    ".............",
+    ".#.........#.",
+    ".#.........#.",
+    "..#########..",
+    "............."
+  ],
+  arrow: [
+    "........##...",
+    "........###..",
+    "........####.",
+    "#############",
+    "#############",
+    "........####.",
+    "........###..",
+    "........##..."
+  ],
+  check: [
+    "...........#.",
+    "..........##.",
+    ".#.......##..",
+    ".##.....##...",
+    "..##...##....",
+    "...##.##.....",
+    "....###......",
+    ".....#......."
+  ],
+  cross: [
+    ".##.......##.",
+    "..##.....##..",
+    "...##...##...",
+    "....##.##....",
+    "....##.##....",
+    "...##...##...",
+    "..##.....##..",
+    ".##.......##."
+  ],
+  star: [
+    "......#......",
+    ".....###.....",
+    "#############",
+    ".###########.",
+    "..#########..",
+    "..###...###..",
+    ".###.....###.",
+    "###.......###"
+  ]
+};
+const PRESET_LABELS = {
+  heart: "Heart", smiley: "Smiley", arrow: "Arrow",
+  check: "Check", cross: "X", star: "Star"
+};
+
+function presetToBits(rows) {
+  return rows.join("").split("").map(c => (c === "#" ? "1" : "0")).join("");
+}
+
+// --- state ---------------------------------------------------------------
+
+let bits = new Array(LEN).fill(0);   // what we believe is on the panel
+let painting = false;                // pointer is down inside the grid
+let paintValue = 1;                  // value the current drag stroke writes
+let lastLocalEdit = 0;               // ms timestamp of the last local change
+let pushTimer = null;
+
+const $ = id => document.getElementById(id);
+const gridEl = $("grid");
+const cells = [];
+
+// --- grid ----------------------------------------------------------------
+
+for (let i = 0; i < LEN; i++) {
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  cell.dataset.index = i;
+  gridEl.appendChild(cell);
+  cells.push(cell);
+}
+
+function renderGrid() {
+  for (let i = 0; i < LEN; i++) {
+    cells[i].classList.toggle("on", bits[i] === 1);
+  }
+}
+
+function cellIndexAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el || !el.classList.contains("cell")) return -1;
+  return parseInt(el.dataset.index, 10);
+}
+
+function paintAt(index, value) {
+  if (index < 0 || index >= LEN || bits[index] === value) return;
+  bits[index] = value;
+  cells[index].classList.toggle("on", value === 1);
+  lastLocalEdit = Date.now();
+  schedulePush();
+}
+
+// Pointer events cover mouse, pen and touch with one code path. We resolve the
+// cell under the pointer with elementFromPoint rather than relying on
+// pointerover, which does not fire for the moving finger during a touch drag.
+gridEl.addEventListener("pointerdown", ev => {
+  const index = cellIndexAt(ev.clientX, ev.clientY);
+  if (index < 0) return;
+  ev.preventDefault();
+  painting = true;
+  // First cell decides the stroke: painting from an off pixel turns pixels on,
+  // and starting on a lit pixel erases.
+  paintValue = bits[index] === 1 ? 0 : 1;
+  gridEl.setPointerCapture(ev.pointerId);
+  paintAt(index, paintValue);
+});
+
+gridEl.addEventListener("pointermove", ev => {
+  if (!painting) return;
+  ev.preventDefault();
+  paintAt(cellIndexAt(ev.clientX, ev.clientY), paintValue);
+});
+
+function endPaint() {
+  if (!painting) return;
+  painting = false;
+  lastLocalEdit = Date.now();
+  pushFrame();          // flush immediately when the stroke ends
+}
+gridEl.addEventListener("pointerup", endPaint);
+gridEl.addEventListener("pointercancel", endPaint);
+window.addEventListener("pointerup", endPaint);
+
+// --- server I/O ----------------------------------------------------------
+
+async function api(path, body) {
+  const opts = body === undefined
+    ? {}
+    : { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) };
+  const res = await fetch(path, opts);
+  return res.json();
+}
+
+// Coalesce rapid edits during a drag into one request per ~60ms.
+function schedulePush() {
+  if (pushTimer !== null) return;
+  pushTimer = setTimeout(() => { pushTimer = null; pushFrame(); }, 60);
+}
+
+async function pushFrame() {
+  if (pushTimer !== null) { clearTimeout(pushTimer); pushTimer = null; }
+  try {
+    await api("/api/frame", { bits: bits.join("") });
+  } catch (err) {
+    setStatus("offline", "offline");
+  }
+}
+
+function setBitsFromString(str) {
+  for (let i = 0; i < LEN; i++) bits[i] = str.charCodeAt(i) === 49 ? 1 : 0;
+  renderGrid();
+}
+
+function applyPreset(name) {
+  setBitsFromString(presetToBits(PRESETS[name]));
+  lastLocalEdit = Date.now();
+  pushFrame();
+}
+
+// --- status + mirroring --------------------------------------------------
+
+function setStatus(cls, text) {
+  const el = $("status");
+  el.className = cls;
+  el.textContent = text;
+}
+
+/*
+ * Poll what the matrix is actually showing and mirror it into the grid.
+ *
+ * The tricky part is not fighting the user: while a stroke is in progress, or
+ * within a moment of a local edit, our local bits are newer than anything the
+ * server can tell us, so we leave the grid alone. Scrolling text is exempt --
+ * there the MCU is the only source of truth and we always follow it.
+ */
+async function poll() {
+  try {
+    const state = await api("/api/state");
+
+    if (!state.ok) {
+      setStatus("offline", "MCU offline");
+    } else if (state.mode === "SCROLL") {
+      setStatus("scroll", "scrolling");
+    } else {
+      setStatus("live", "live");
+    }
+
+    const scrolling = state.mode === "SCROLL";
+    const settled = !painting && Date.now() - lastLocalEdit > 700;
+    if (state.bits && state.bits.length === LEN && (scrolling || settled)) {
+      setBitsFromString(state.bits);
+    }
+  } catch (err) {
+    setStatus("offline", "no server");
+  }
+}
+
+// --- saved drawings ------------------------------------------------------
+
+function renderSaved(drawings) {
+  const list = $("saved-list");
+  list.innerHTML = "";
+  const names = Object.keys(drawings).sort();
+
+  if (names.length === 0) {
+    const p = document.createElement("span");
+    p.className = "empty";
+    p.textContent = "Nothing saved yet.";
+    list.appendChild(p);
+    return;
+  }
+
+  for (const name of names) {
+    const item = document.createElement("div");
+    item.className = "saved-item";
+
+    const label = document.createElement("span");
+    label.className = "name";
+    label.textContent = name;
+
+    const load = document.createElement("button");
+    load.className = "tiny";
+    load.textContent = "Load";
+    load.onclick = () => {
+      setBitsFromString(drawings[name]);
+      lastLocalEdit = Date.now();
+      pushFrame();
+    };
+
+    const del = document.createElement("button");
+    del.className = "tiny";
+    del.textContent = "×";
+    del.title = "Delete " + name;
+    del.onclick = async () => {
+      if (!confirm("Delete \"" + name + "\"?")) return;
+      const res = await api("/api/drawings/delete", { name });
+      if (res.ok) renderSaved(res.drawings);
+    };
+
+    item.append(label, load, del);
+    list.appendChild(item);
+  }
+}
+
+async function refreshSaved() {
+  try {
+    const res = await api("/api/drawings");
+    if (res.ok) renderSaved(res.drawings);
+  } catch (err) { /* the status badge already reports connection trouble */ }
+}
+
+// --- wiring --------------------------------------------------------------
+
+for (const key of Object.keys(PRESETS)) {
+  const btn = document.createElement("button");
+  btn.textContent = PRESET_LABELS[key];
+  btn.onclick = () => applyPreset(key);
+  $("presets").appendChild(btn);
+}
+
+$("btn-clear").onclick = async () => {
+  const res = await api("/api/clear", {});
+  if (res.bits) setBitsFromString(res.bits);
+  lastLocalEdit = Date.now();
+};
+
+$("btn-invert").onclick = async () => {
+  const res = await api("/api/invert", {});
+  if (res.bits) setBitsFromString(res.bits);
+  lastLocalEdit = Date.now();
+};
+
+$("btn-scroll").onclick = () => {
+  const text = $("scroll-text").value;
+  if (!text.trim()) return;
+  api("/api/scroll", { text, speed: parseInt($("speed").value, 10) });
+};
+
+$("btn-stop").onclick = () => api("/api/stop", {});
+
+$("scroll-text").addEventListener("keydown", ev => {
+  if (ev.key === "Enter") $("btn-scroll").click();
+});
+
+$("speed").addEventListener("input", ev => {
+  $("speed-value").textContent = ev.target.value + " ms/col";
+});
+// Only hit the server when the slider is released, and use the dedicated
+// speed endpoint so an in-flight message is not rebuilt from scratch.
+$("speed").addEventListener("change", ev => {
+  api("/api/speed", { speed: parseInt(ev.target.value, 10) });
+});
+
+$("btn-save").onclick = async () => {
+  const name = $("save-name").value.trim();
+  if (!name) { $("save-name").focus(); return; }
+  const res = await api("/api/drawings/save", { name, bits: bits.join("") });
+  if (res.ok) {
+    $("save-name").value = "";
+    renderSaved(res.drawings);
+  } else {
+    alert("Save failed: " + (res.error || "unknown error"));
+  }
+};
+
+$("save-name").addEventListener("keydown", ev => {
+  if (ev.key === "Enter") $("btn-save").click();
+});
+
+// --- go ------------------------------------------------------------------
+
+renderGrid();
+refreshSaved();
+poll();
+setInterval(poll, 350);
+</script>
+</body>
+</html>

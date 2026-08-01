@@ -1,0 +1,10 @@
+# Arduino App Lab application manifest.
+#
+# NOTE: `ports` must be non-empty for the web UI to be reachable, and App Lab
+# only applies it when the container is FRESHLY CREATED -- a plain re-run of an
+# existing container will not pick up a change here. See README troubleshooting.
+name: LED Matrix Studio
+icon: "grid_on"
+ports:
+  - 7000
+bricks: []

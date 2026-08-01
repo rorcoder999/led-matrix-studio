@@ -1,0 +1,33 @@
+# --- arduino-cli build artifacts -------------------------------------------
+build/
+.cache/
+*.elf
+*.bin
+*.hex
+*.uf2
+*.map
+
+# arduino-cli writes a resolved copy of the profile next to the sketch
+sketch/build/
+
+# --- python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- local machine config ---------------------------------------------------
+# Board IP / user overrides, per-developer
+scripts/config.env
+
+# Saved drawings, if LMS_DATA_DIR is ever pointed inside the repo
+data/
+*.json.tmp
+
+# --- editors / OS -----------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
